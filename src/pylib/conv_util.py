@@ -24,6 +24,4 @@ def detect_syntax(val: str) -> Optional[OutputType]:
             return OutputType.DEFAULT
         else:
             return OutputType.MIGAKU
-    elif len(val) and val.count(" ") / len(val) > 0.2:
-        return OutputType.MIGAKU
     return None
