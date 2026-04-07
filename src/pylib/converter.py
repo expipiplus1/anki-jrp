@@ -277,6 +277,12 @@ def _finalize_other(p: ConvPrefs, m: Match) -> Tuple[int, Unit, Optional[Unit]]:
     return m.last_idx + 1, unit, None
 
 
+def _handle_mecab_accent(mu: MecabUnit) -> Unit:
+    is_yougen = mu.hinsi_type() == HinsiType.YOUGEN
+    base = mu.base_reading() if is_yougen else None
+    return Unit.from_text(mu.value, mu.reading, base, mu.accents, is_yougen=is_yougen)
+
+
 def _handle_other(p: ConvPrefs, dic: Dictionary,
                   punits: Sequence[ParserUnit], idx: int) -> Tuple[int, Unit, Optional[Unit]]:
     def stop_cond(i: int, mu: MecabUnit) -> bool:
@@ -287,7 +293,7 @@ def _handle_other(p: ConvPrefs, dic: Dictionary,
         return mu.hinsi_type() in (HinsiType.ZYOSI, HinsiType.SYMBOL)
 
     m = find_longest_match(p, dic, idx, punits, stop_cond)
-    if m:
+    if m and m.lookup and m.lookup.has_accents():
         tail_mu = cast(MecabUnit, punits[m.last_idx])
         if m.base_word and tail_mu.hinsi_type() == HinsiType.YOUGEN:
             return _finalize_yougen(p, punits, tail_mu, m)
@@ -295,6 +301,8 @@ def _handle_other(p: ConvPrefs, dic: Dictionary,
             return _finalize_other(p, m)
     else:
         mu = cast(MecabUnit, punits[idx])
+        if mu.accents:
+            return idx + 1, _handle_mecab_accent(mu), None
         is_yougen = mu.hinsi_type() == HinsiType.YOUGEN
         base = mu.base_reading() if is_yougen else None
         return idx + 1, Unit.from_text(mu.value, mu.reading, base, is_yougen=is_yougen), None

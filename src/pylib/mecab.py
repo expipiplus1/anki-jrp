@@ -7,6 +7,7 @@ from enum import Enum, auto
 from subprocess import PIPE, Popen
 from typing import List, Optional, Tuple
 
+from .accents import Accent
 from .normalize import is_kana, to_hiragana
 
 
@@ -42,6 +43,7 @@ class MecabUnit(ParserUnit):
     base_form: Optional[str] = None
     reading: Optional[str] = None
     pronunciation: Optional[str] = None
+    accents: Optional[List[Accent]] = None
 
     def __repr__(self):
         return "MecabUnit[" \
@@ -61,12 +63,14 @@ class MecabUnit(ParserUnit):
             return HinsiType.ZYOSI
         elif self.hinsi == "動詞" or self.hinsi == "形容詞":
             return HinsiType.YOUGEN
-        elif self.hinsi == "記号":
+        elif self.hinsi == "記号" or self.hinsi == "補助記号":
             return HinsiType.SYMBOL
+        elif self.hinsi == "接尾辞":
+            return HinsiType.SETUBI
         elif self.hinsi == "名詞":
             if self.hinsi_class_1 == "接尾":
                 return HinsiType.SETUBI
-            elif self.hinsi_class_1 == "数":
+            elif self.hinsi_class_1 == "数" or self.hinsi_class_1 == "数詞":
                 return HinsiType.NUMBER
         return HinsiType.OTHER
 
@@ -100,27 +104,38 @@ class MecabUnit(ParserUnit):
     @classmethod
     def from_line(cls, line: str) -> Tuple["MecabUnit", int, int]:
         def raise_on_ast(val: str) -> str:
-            if val == "*":
+            if val == "*" or val == "":
                 raise MecabError("unexpected empty value in unit")
             else:
                 return val
 
         def ast_to_none(val: str) -> Optional[str]:
-            return None if val == "*" else val
+            return None if val == "*" or val == "" else val
 
-        # format: %m(表層形)\t%ps,%pe,%H(品詞,品詞細分類1,品詞細分類2,品詞細分類3,活用型,活用形,原形,読み,発音)
-        orig: str
-        data: str
-        try:
-            orig, data = line.split("\t", 1)
-        except ValueError:
+        # format: %m(表層形)\t%ps,%pe,%f[0],...(品詞,品詞細分類1,品詞細分類2,品詞細分類3,活用型,活用形,原形,読み,発音)\t%f[24](aType)
+        parts = line.split("\t")
+        if len(parts) < 2:
             raise MecabError(f"invalid line: {line}")
+
+        orig = parts[0]
+        data = parts[1]
+        accent_str = parts[2] if len(parts) > 2 else ""
 
         fields = data.split(",")
         if len(fields) < 3 or (fields[2] != "未知語" and len(fields) != 11):
             raise MecabError(f"invalid number of fields: {line}")
 
+        accents = None
+        if accent_str:
+            try:
+                accents = [Accent(int(a)) for a in accent_str.split(",")]
+            except ValueError:
+                pass
+
         if fields[2] != "未知語":
+            def field_or_orig(val: str) -> str:
+                return orig if val == "*" or val == "" else val
+
             obj = cls(orig, fields[2],
                       ast_to_none(fields[3]),
                       ast_to_none(fields[4]),
@@ -128,8 +143,9 @@ class MecabUnit(ParserUnit):
                       ast_to_none(fields[6]),
                       ast_to_none(fields[7]),
                       raise_on_ast(fields[8]),
-                      to_hiragana(raise_on_ast(fields[9])),
-                      to_hiragana(raise_on_ast(fields[10])))
+                      to_hiragana(field_or_orig(fields[9])),
+                      to_hiragana(field_or_orig(fields[10])),
+                      accents)
         else:
             obj = cls(orig, fields[2])
         return obj, int(fields[0]), int(fields[1])
@@ -145,7 +161,11 @@ class Mecab:
         if self._inst is None or self._inst.poll() is not None:
             env = os.environ.copy()
             args = [self.exe_path] if self.exe_path else ["mecab"]
-            args.extend(("--unk-feature=未知語", "--node-format=%m\\t%ps,%pe,%H\\n"))
+            args.extend((
+                "--output-format-type=",
+                "--unk-format=%m\\t%ps,%pe,未知語\\t\\n",
+                "--node-format=%m\\t%ps,%pe,%f[0],%f[1],%f[2],%f[3],%f[4],%f[5],%f[7],%f[6],%f[9]\\t%f[24]\\n",
+            ))
             if self.exe_path:
                 if platform.system() == "Linux":
                     env["LD_LIBRARY_PATH"] = os.path.dirname(self.exe_path)
